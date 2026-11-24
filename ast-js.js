@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import ts from 'typescript';
@@ -34,6 +35,13 @@ async function parseDirectory(path, trees, includeNodeModules, prefix = '') {
 }
 
 async function main(args) {
+    if (args.length === 1 && args[0] === '--files-from-stdin') {
+        const paths = JSON.parse(readFileSync(0, 'utf8'));
+        const trees = Object.create(null);
+        for (const path of paths) trees[path] = await parseFile(path);
+        process.stdout.write(JSON.stringify(trees) + '\n');
+        return;
+    }
     const { values, positionals } = parseArgs({
         args,
         options: { 'include-node-modules': { type: 'boolean', default: false } },
