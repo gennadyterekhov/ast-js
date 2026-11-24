@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import ts from 'typescript';
 
 async function parseFile(path) {
@@ -17,13 +18,15 @@ async function parseFile(path) {
     return tree;
 }
 
-async function parseDirectory(path, trees, prefix = '') {
+async function parseDirectory(path, trees, includeNodeModules, prefix = '') {
     const entries = await readdir(path, { withFileTypes: true });
     for (const entry of entries) {
         const child = join(path, entry.name);
         const key = prefix + entry.name;
         if (entry.isDirectory()) {
-            await parseDirectory(child, trees, key + '/');
+            if (includeNodeModules || entry.name !== 'node_modules') {
+                await parseDirectory(child, trees, includeNodeModules, key + '/');
+            }
         } else if (entry.isFile() && /\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name)) {
             trees[key] = await parseFile(child);
         }
@@ -31,16 +34,21 @@ async function parseDirectory(path, trees, prefix = '') {
 }
 
 async function main(args) {
-    if (args.length !== 1) throw new Error('usage: ast-js FILE|DIR');
+    const { values, positionals } = parseArgs({
+        args,
+        options: { 'include-node-modules': { type: 'boolean', default: false } },
+        allowPositionals: true,
+    });
+    if (positionals.length !== 1) throw new Error('usage: ast-js [--include-node-modules] FILE|DIR');
 
-    const [path] = args;
+    const [path] = positionals;
     if (!(await stat(path)).isDirectory()) {
         process.stdout.write(JSON.stringify(await parseFile(path)) + '\n');
         return;
     }
 
     const trees = Object.create(null);
-    await parseDirectory(path, trees);
+    await parseDirectory(path, trees, values['include-node-modules']);
     process.stdout.write(JSON.stringify(trees) + '\n');
 }
 
