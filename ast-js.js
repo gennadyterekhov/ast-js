@@ -5,8 +5,12 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import ts from 'typescript';
 
+async function sourceFile(path) {
+    return ts.createSourceFile(path, await readFile(path, 'utf8'), ts.ScriptTarget.Latest);
+}
+
 async function parseFile(path) {
-    const tree = ts.createSourceFile(path, await readFile(path, 'utf8'), ts.ScriptTarget.Latest);
+    const tree = await sourceFile(path);
     if (tree.parseDiagnostics.length > 0) {
         const diagnostics = ts.formatDiagnostics(tree.parseDiagnostics, {
             getCanonicalFileName: name => name,
@@ -35,6 +39,28 @@ async function parseDirectory(path, trees, includeNodeModules, prefix = '') {
 }
 
 async function main(args) {
+    if (args.length === 1 && args[0] === '--project-files') {
+        const trees = Object.create(null);
+        const errors = Object.create(null);
+        for (const path of JSON.parse(readFileSync(0, 'utf8'))) {
+            try {
+                const tree = await sourceFile(path);
+                if (tree.parseDiagnostics.length) {
+                    errors[path] = tree.parseDiagnostics.map(({ start, messageText }) => {
+                        const { line } = tree.getLineAndCharacterOfPosition(start ?? 0);
+                        return `${path}:${line + 1}: ${ts.flattenDiagnosticMessageText(messageText, ' ')}`;
+                    });
+                    // Diagnostics refer back to their SourceFile.
+                    tree.parseDiagnostics = [];
+                }
+                trees[path] = tree;
+            } catch (error) {
+                errors[path] = [`${path}: ${error.message}`];
+            }
+        }
+        process.stdout.write(JSON.stringify({ trees, errors }) + '\n');
+        return;
+    }
     if (args.length === 1 && args[0] === '--files-from-stdin') {
         const paths = JSON.parse(readFileSync(0, 'utf8'));
         const trees = Object.create(null);
