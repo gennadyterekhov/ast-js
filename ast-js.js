@@ -38,35 +38,46 @@ async function parseDirectory(path, trees, includeNodeModules, prefix = '') {
     }
 }
 
-async function main(args) {
-    if (args.length === 1 && args[0] === '--project-files') {
-        const trees = Object.create(null);
-        const errors = Object.create(null);
-        for (const path of JSON.parse(readFileSync(0, 'utf8'))) {
-            try {
-                const tree = await sourceFile(path);
-                if (tree.parseDiagnostics.length) {
-                    errors[path] = tree.parseDiagnostics.map(({ start, messageText }) => {
-                        const { line } = tree.getLineAndCharacterOfPosition(start ?? 0);
-                        return `${path}:${line + 1}: ${ts.flattenDiagnosticMessageText(messageText, ' ')}`;
-                    });
-                    // Diagnostics refer back to their SourceFile.
-                    tree.parseDiagnostics = [];
-                }
-                trees[path] = tree;
-            } catch (error) {
-                errors[path] = [`${path}: ${error.message}`];
+function projectDiagnostics(path, tree) {
+    return tree.parseDiagnostics.map(({ start, messageText }) => {
+        const { line } = tree.getLineAndCharacterOfPosition(start ?? 0);
+        return `${path}:${line + 1}: ${ts.flattenDiagnosticMessageText(messageText, ' ')}`;
+    });
+}
+
+async function parseProject() {
+    const trees = Object.create(null);
+    const errors = Object.create(null);
+    for (const path of JSON.parse(readFileSync(0, 'utf8'))) {
+        try {
+            const tree = await sourceFile(path);
+            if (tree.parseDiagnostics.length) {
+                errors[path] = projectDiagnostics(path, tree);
+                // Diagnostics refer back to their SourceFile.
+                tree.parseDiagnostics = [];
             }
+            trees[path] = tree;
+        } catch (error) {
+            errors[path] = [`${path}: ${error.message}`];
         }
-        process.stdout.write(JSON.stringify({ trees, errors }) + '\n');
-        return;
+    }
+    return { trees, errors };
+}
+
+async function parseManifest(paths) {
+    const trees = Object.create(null);
+    for (const path of paths) {
+        trees[path] = await parseFile(path);
+    }
+    return trees;
+}
+
+async function readAST(args) {
+    if (args.length === 1 && args[0] === '--project-files') {
+        return parseProject();
     }
     if (args.length === 1 && args[0] === '--files-from-stdin') {
-        const paths = JSON.parse(readFileSync(0, 'utf8'));
-        const trees = Object.create(null);
-        for (const path of paths) trees[path] = await parseFile(path);
-        process.stdout.write(JSON.stringify(trees) + '\n');
-        return;
+        return parseManifest(JSON.parse(readFileSync(0, 'utf8')));
     }
     const { values, positionals } = parseArgs({
         args,
@@ -77,17 +88,17 @@ async function main(args) {
 
     const [path] = positionals;
     if (!(await stat(path)).isDirectory()) {
-        process.stdout.write(JSON.stringify(await parseFile(path)) + '\n');
-        return;
+        return parseFile(path);
     }
 
     const trees = Object.create(null);
     await parseDirectory(path, trees, values['include-node-modules']);
-    process.stdout.write(JSON.stringify(trees) + '\n');
+    return trees;
 }
 
 try {
-    await main(process.argv.slice(2));
+    const result = await readAST(process.argv.slice(2));
+    process.stdout.write(JSON.stringify(result) + '\n');
 } catch (error) {
     console.error(error.message);
     process.exitCode = 2;
